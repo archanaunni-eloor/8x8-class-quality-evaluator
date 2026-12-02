@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.pyc
+.vscode/
+*.mp4
+*.vtt
+results.csv
+results.json
+batch_results.csv
