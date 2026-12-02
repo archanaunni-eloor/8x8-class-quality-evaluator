@@ -21,6 +21,12 @@ except ImportError:
 
 CHUNK_SECONDS = 600
 
+EMPTY_TRANSCRIPT_MP4_NOTE = (
+    "Note: No .vtt transcript was provided and audio speech-to-text returned an empty transcript "
+    "(due to extraction/transcription limits or silence). Text/rubric scores reflect an empty "
+    "transcript and may under-score the class; rely on Audio & Video Signals for media diagnostics."
+)
+
 
 def _fmt_ts(sec: float) -> str:
     sec = max(0.0, float(sec))
@@ -125,7 +131,11 @@ def transcribe_with_groq(mp4_path: Path, status_cb=None) -> str:
     return "\n".join(vtt_blocks)
 
 
-def combine_evaluation(vtt_result: dict, media_info: dict | None) -> dict:
+def combine_evaluation(
+    vtt_result: dict,
+    media_info: dict | None,
+    transcript_status: str = "provided",
+) -> dict:
     score = int(vtt_result["score"])
     media_notes = []
     adjustment = 0
@@ -174,14 +184,19 @@ def combine_evaluation(vtt_result: dict, media_info: dict | None) -> dict:
     else:
         grade = "Poor"
 
+    observations = list(vtt_result.get("observations", []))
+    if transcript_status == "empty_or_failed":
+        observations.insert(0, EMPTY_TRANSCRIPT_MP4_NOTE)
+
     return {
         "final_score": final_score,
         "final_grade": grade,
         "text_score": score,
         "media_adjustment": adjustment,
         "mode": vtt_result.get("mode", "hybrid"),
+        "transcript_status": transcript_status,
         "breakdown": vtt_result.get("breakdown", {}),
-        "observations": vtt_result.get("observations", []),
+        "observations": observations,
         "media_notes": media_notes,
         "media_info": media_info,
     }
@@ -189,28 +204,34 @@ def combine_evaluation(vtt_result: dict, media_info: dict | None) -> dict:
 
 def evaluate_pair(vtt_path: Path | None, mp4_path: Path | None, status_cb=None) -> dict:
     entries = []
-    if vtt_path and vtt_path.exists():
+    has_vtt = bool(vtt_path and vtt_path.exists())
+    has_mp4 = bool(mp4_path and mp4_path.exists())
+    transcript_status = "empty_or_failed"
+
+    if has_vtt:
         if status_cb:
             status_cb("Parsing transcript (.vtt)...")
         entries = parse_vtt(vtt_path)
-    elif mp4_path and mp4_path.exists():
+        transcript_status = "provided" if entries else "empty_vtt"
+    elif has_mp4:
         vtt_text = transcribe_with_groq(mp4_path, status_cb=status_cb)
         if vtt_text:
             tmp_vtt = Path(os.getenv("TEMP", ".")) / f"{mp4_path.stem}_whisper.vtt"
             tmp_vtt.write_text(vtt_text, encoding="utf-8")
             entries = parse_vtt(tmp_vtt)
+        transcript_status = "whisper_transcribed" if entries else "empty_or_failed"
 
     if status_cb:
         status_cb("Scoring transcript & rubric...")
     vtt_result = score_transcript(entries)
 
     media_info = None
-    if mp4_path and mp4_path.exists():
+    if has_mp4:
         if status_cb:
             status_cb("Inspecting video frames and audio levels...")
         media_info = inspect_mp4(mp4_path)
 
-    return combine_evaluation(vtt_result, media_info)
+    return combine_evaluation(vtt_result, media_info, transcript_status=transcript_status)
 
 
 def main():
@@ -235,6 +256,7 @@ def main():
 
     print("\n=== Final Evaluation ===")
     print(f"Grade & Score: {res['final_grade']} ({res['final_score']}/100) [Text: {res['text_score']}, Media Adj: {res['media_adjustment']:+d}] [{res['mode']}]")
+    print(f"Transcript Status: {res.get('transcript_status', 'unknown')}")
     print("Score Breakdown:", res["breakdown"])
 
     print("\nKey Observations (Transcript/Rubric):")

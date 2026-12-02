@@ -48,6 +48,15 @@ if st.button("Evaluate Class", type="primary"):
         status_box.empty()
 
         st.divider()
+
+        if res.get("transcript_status") == "empty_or_failed":
+            st.warning(
+                "**Empty Transcript Limitation (.mp4-only):** No `.vtt` transcript was supplied and audio "
+                "transcription produced no transcript text. Because rubric/dialogue signals are missing, "
+                "the text score reflects an empty transcript—check **Audio & Video Signals** below for "
+                "visual/audio diagnostics (or upload a paired `.vtt` file for full rubric scoring)."
+            )
+
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Final Grade", res["final_grade"])
         m2.metric("Final Score", f"{res['final_score']} / 100")
